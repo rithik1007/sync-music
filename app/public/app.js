@@ -6,6 +6,7 @@ let events = null;
 let clockOffset = 0;
 let toastTimer;
 let audioUnlocked = false;
+let audioStartPending = false;
 let syncing = false;
 let youtubePlayer = null;
 let youtubeReady = false;
@@ -188,8 +189,10 @@ function updateState(next) {
     return;
   }
   const previousTrack = state?.current;
+  const wasApproved = state?.me.status === 'approved';
   state = next;
   if (state.playing || previousTrack !== state.current) youtubeStartPending = false;
+  if (state.playing || previousTrack !== state.current) audioStartPending = false;
   if (!state.playing || previousTrack !== state.current) youtubePausePending = false;
   const waiting = state.me.status === 'pending';
   byId('waiting').hidden = !waiting;
@@ -200,7 +203,7 @@ function updateState(next) {
   byId('invite-box').hidden = !isHost;
   byId('code-display').textContent = isHost ? state.code : '';
   if (!waiting) {
-    if (previousTrack !== state.current) {
+    if (previousTrack !== state.current || !wasApproved) {
       audio.pause();
       audioUnlocked = false;
       pauseYouTubePlayer();
@@ -270,7 +273,7 @@ function updateMediaSession() {
   if ('MediaMetadata' in window) navigator.mediaSession.metadata = uploaded ? new MediaMetadata({ title: current.name, artist: state.name }) : null;
   navigator.mediaSession.playbackState = uploaded ? (audio.paused ? 'paused' : 'playing') : 'none';
   const actions = {
-    play: uploaded && isHost() ? async () => { try { await audio.play(); if (!state?.playing) command('play'); } catch { notify('Tap to enable audio'); } } : null,
+    play: uploaded && isHost() ? async () => { if (!state?.playing) await startUploadedRoom(); else { try { await audio.play(); } catch { notify('Tap to enable audio'); } } } : null,
     pause: uploaded && isHost() ? () => command('pause') : null,
     nexttrack: uploaded && isController() ? () => command('skip') : null
   };
@@ -305,7 +308,7 @@ async function syncAudio() {
         const drift = target - audio.currentTime;
         audio.playbackRate = Math.abs(drift) > 0.12 && Math.abs(drift) <= 0.8 ? (drift > 0 ? 1.03 : 0.97) : 1;
       }
-    } else { audio.pause(); audio.playbackRate = 1; }
+    } else if (!audioStartPending) { audio.pause(); audio.playbackRate = 1; }
     byId('enable-audio').hidden = !state.playing || audioUnlocked;
   } finally { syncing = false; }
 }
@@ -413,13 +416,28 @@ function startYouTubeRoom(startPlayer) {
   post(roomPath('command'), { action: 'play' }).catch(error => { youtubeStartPending = false; syncAudio(); notify(error.message); });
 }
 
+async function startUploadedRoom() {
+  if (audioStartPending) return;
+  const trackId = state?.current;
+  audioStartPending = true;
+  try {
+    await audio.play();
+    audioUnlocked = true;
+    if (state?.current === trackId && !state.playing) await post(roomPath('command'), { action: 'play' });
+  } catch (error) {
+    audioStartPending = false;
+    syncAudio();
+    notify(error.message || 'Tap to enable audio');
+  }
+}
+
 byId('play').addEventListener('click', async () => {
   const current = state.tracks.find(track => track.id === state.current);
   if (!state.playing && current?.source === 'youtube' && youtubeReady) {
     startYouTubeRoom(true);
     return;
   }
-  else if (!state.playing && current?.source !== 'youtube') { try { await audio.play(); audioUnlocked = true; } catch {} }
+  else if (!state.playing && current?.source !== 'youtube') { await startUploadedRoom(); return; }
   command(state.playing ? 'pause' : 'play');
 });
 byId('enable-audio').addEventListener('click', async () => {
@@ -456,24 +474,43 @@ byId('youtube-form').addEventListener('submit', async event => {
   } catch (error) { notify(error.message); }
 });
 
+function audioType(file) {
+  if (file.type.toLowerCase().startsWith('audio/')) return file.type.toLowerCase();
+  const types = { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', webm: 'audio/webm' };
+  const extension = file.name.toLowerCase().split('.').pop();
+  return types[extension] || '';
+}
+
 function fileDuration(file) {
   return new Promise(resolve => {
     const temporary = document.createElement('audio');
     const url = URL.createObjectURL(file);
-    const done = duration => { URL.revokeObjectURL(url); resolve(duration); };
+    let finished = false;
+    const done = duration => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    const timeout = setTimeout(() => done(0), 10000);
     temporary.onloadedmetadata = () => done(Number.isFinite(temporary.duration) ? temporary.duration : 0);
     temporary.onerror = () => done(0);
+    temporary.preload = 'metadata';
     temporary.src = url;
   });
 }
 byId('upload').addEventListener('change', async event => {
   const files = [...event.target.files];
   for (const file of files) {
-    if (!file.type.startsWith('audio/')) { notify('Choose an audio file'); continue; }
+    const type = audioType(file);
+    if (!type) { notify('Choose a supported audio file'); continue; }
+    if (file.size > 30 * 1024 * 1024) { notify('Tracks must be 30 MB or smaller'); continue; }
     try {
       notify(`Adding ${file.name}...`);
       const duration = await fileDuration(file);
-      await request(roomPath('upload'), { method: 'POST', headers: { 'Content-Type': file.type, 'X-Track-Name': encodeURIComponent(file.name.replace(/\.[^.]+$/, '')), 'X-Track-Duration': String(duration) }, body: file });
+      if (!duration) throw new Error('Your browser could not read this audio file');
+      await request(roomPath('upload'), { method: 'POST', headers: { 'Content-Type': type, 'X-Track-Name': encodeURIComponent(file.name.replace(/\.[^.]+$/, '')), 'X-Track-Duration': String(duration) }, body: file });
       notify('Track added to the queue');
     } catch (error) { notify(error.message); }
   }

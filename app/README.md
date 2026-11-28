@@ -10,6 +10,8 @@ Side A is a small prototype based on the plan in [musicroom.md](../musicroom.md)
 4. On another browser or device, select a room under **Join a room**, then enter your name and the code shared by the host. Approve the request in the host's room.
 5. Add several tracks to play them in queue order. Press play. A listener may need to tap **Tap to enable audio** because browsers restrict autoplay.
 
+For uploaded music, choose an audio file your browser can play, such as MP3, M4A, or WAV. Each file must be 30 MB or smaller. Files from streaming apps may be protected or unavailable to upload; use files you have the right to share.
+
 For another device on the same network, open `http://YOUR-COMPUTER-IP:3000` on that device and enter the room code. The server must remain running, and your firewall/network must allow the connection. `localhost` on a phone means the phone itself, not your computer.
 
 ## Learn how it was built
@@ -30,6 +32,7 @@ For another device on the same network, open `http://YOUR-COMPUTER-IP:3000` on t
 - There are no accounts, durable bans, persistent storage, or production-grade abuse protections. Random room tokens expire after 12 hours; they are used in audio and event-stream URLs and may appear in server or proxy logs. Render provides HTTPS externally, but the application itself does not provide TLS. Use this prototype only on a trusted network; do not expose it publicly.
 - Uploaded audio may continue while the screen is locked, depending on the phone and browser; lock-screen playback is not guaranteed and must be tested on the target device. A phone that is powered off cannot play audio. Browser autoplay, background tabs, network conditions, and Bluetooth latency can affect synchronization. There is no Bluetooth calibration or automatic latency compensation yet.
 - YouTube playback requires access to YouTube and its IFrame API, and individual videos must allow embedding. Ads, buffering, regional availability, and autoplay restrictions can interrupt or desynchronize playback. YouTube's personalized recommendations are not available as a shared queue here: add individual video links in the desired order. Playlist links and automatic similar-song selection are not supported.
+- Spotify is not available as a shared source. Spotify's developer policy prohibits non-interactive broadcasting of one source to multiple simultaneous listeners.
 - A host or DJ must have the YouTube player loaded to provide video duration for automatic queue advancement. If the video cannot load or its duration is unavailable, skip it manually.
 - Upload only music you have the rights to share. Public performance can require additional licensing.
 
