@@ -56,6 +56,11 @@ test('room limits and role enforcement', async context => {
 
   const uploaded = await fetch(base + `${room}/upload`, { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'X-Room-Token': host.token }, body: new Uint8Array([1, 2, 3]) });
   assert.equal(uploaded.status, 201);
+  assert.equal((await json(`${room}/command`, { action: 'role', memberId: guestState.me.id }, host.token)).status, 200);
+  assert.equal((await json(`${room}/command`, { action: 'play' }, guest.token)).status, 403);
+  assert.equal((await json(`${room}/command`, { action: 'play' }, host.token)).status, 200);
+  assert.equal((await json(`${room}/command`, { action: 'pause' }, guest.token)).status, 403);
+  assert.equal((await json(`${room}/command`, { action: 'pause' }, host.token)).status, 200);
   const oversized = await new Promise((resolve, reject) => {
     const request = http.request(base + `${room}/upload`, { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'X-Room-Token': host.token, 'Content-Length': String(30 * 1024 * 1024 + 1) } }, response => {
       response.resume();

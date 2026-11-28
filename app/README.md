@@ -1,6 +1,6 @@
 # Side A: a first music room
 
-Side A is a small prototype based on the plan in [musicroom.md](../musicroom.md). A host can create a room, approve listeners, add uploaded audio or YouTube video links, control the shared queue, and make someone a DJ. Listeners can join and hear the same track.
+Side A is a small prototype based on the plan in [musicroom.md](../musicroom.md). A host can create a room, approve listeners, play or pause, control the shared queue, and make someone a DJ. DJs can add music and manage the queue; listeners can join and hear the same track.
 
 ## Try it
 

@@ -15,6 +15,8 @@ let youtubeMetadata = null;
 let youtubeBlocked = false;
 let youtubeError = false;
 let youtubeStartPending = false;
+let youtubePausePending = false;
+let youtubeExpectedPause = false;
 let selectedRoomId = '';
 const timeSamples = [];
 
@@ -54,6 +56,7 @@ function post(path, data) {
 
 function roomPath(suffix) { return `/api/rooms/${session.code}/${suffix}`; }
 function isController() { return state && ['admin', 'dj'].includes(state.me.role) && state.me.status === 'approved'; }
+function isHost() { return state?.me.role === 'admin' && state.me.status === 'approved'; }
 
 function showTab(tab) {
   const create = tab === 'create';
@@ -135,7 +138,7 @@ async function startSession(credentials) {
       events.close();
       sessionStorage.removeItem('side-a-session');
       audio.pause();
-      if (youtubeReady) youtubePlayer.pauseVideo();
+      pauseYouTubePlayer();
       session = null;
       state = null;
       updateMediaSession();
@@ -152,7 +155,7 @@ async function startSession(credentials) {
           events.close();
           sessionStorage.removeItem('side-a-session');
           audio.pause();
-          if (youtubeReady) youtubePlayer.pauseVideo();
+          pauseYouTubePlayer();
           session = null;
           state = null;
           updateMediaSession();
@@ -175,7 +178,7 @@ function updateState(next) {
     sessionStorage.removeItem('side-a-session');
     if (events) events.close();
     audio.pause();
-    if (youtubeReady) youtubePlayer.pauseVideo();
+    pauseYouTubePlayer();
     session = null;
     state = null;
     updateMediaSession();
@@ -187,6 +190,7 @@ function updateState(next) {
   const previousTrack = state?.current;
   state = next;
   if (state.playing || previousTrack !== state.current) youtubeStartPending = false;
+  if (!state.playing || previousTrack !== state.current) youtubePausePending = false;
   const waiting = state.me.status === 'pending';
   byId('waiting').hidden = !waiting;
   byId('room-content').hidden = waiting;
@@ -199,7 +203,7 @@ function updateState(next) {
     if (previousTrack !== state.current) {
       audio.pause();
       audioUnlocked = false;
-      if (youtubeReady) youtubePlayer.pauseVideo();
+      pauseYouTubePlayer();
       youtubeTrack = null;
       youtubeMetadata = null;
       youtubeBlocked = false;
@@ -230,7 +234,7 @@ function render() {
   byId('play').innerHTML = state.playing ? '<i data-lucide="pause">&#10074;&#10074;</i>' : '<i data-lucide="play">&#9654;</i>';
   byId('play').title = state.playing ? 'Pause' : 'Play';
   byId('play').setAttribute('aria-label', byId('play').title);
-  byId('play').disabled = !controller || !current || (current.source === 'youtube' && (!youtubeReady || youtubeError));
+  byId('play').disabled = !isHost() || !current || (current.source === 'youtube' && (!youtubeReady || youtubeError));
   byId('skip').disabled = !controller || !current;
   byId('skip-back').disabled = !controller || !current;
   byId('seek').disabled = !controller || !current || !current.duration;
@@ -266,8 +270,8 @@ function updateMediaSession() {
   if ('MediaMetadata' in window) navigator.mediaSession.metadata = uploaded ? new MediaMetadata({ title: current.name, artist: state.name }) : null;
   navigator.mediaSession.playbackState = uploaded ? (audio.paused ? 'paused' : 'playing') : 'none';
   const actions = {
-    play: uploaded && isController() ? async () => { try { await audio.play(); if (!state?.playing) command('play'); } catch { notify('Tap to enable audio'); } } : null,
-    pause: uploaded && isController() ? () => command('pause') : null,
+    play: uploaded && isHost() ? async () => { try { await audio.play(); if (!state?.playing) command('play'); } catch { notify('Tap to enable audio'); } } : null,
+    pause: uploaded && isHost() ? () => command('pause') : null,
     nexttrack: uploaded && isController() ? () => command('skip') : null
   };
   for (const [action, handler] of Object.entries(actions)) {
@@ -335,7 +339,19 @@ window.onYouTubeIframeAPIReady = () => {
     playerVars: { playsinline: 1, rel: 0, origin: location.origin },
     events: {
       onReady: () => { youtubeReady = true; youtubeError = false; youtubePlayer.setVolume(Number(byId('volume').value) * 100); cueYouTube(); if (state) render(); syncAudio(); },
-      onStateChange: () => { if (state?.current) syncAudio(); },
+      onStateChange: event => {
+        const current = state?.tracks.find(track => track.id === state.current);
+        const expectedPause = event.data === window.YT.PlayerState.PAUSED && youtubeExpectedPause;
+        if (expectedPause) youtubeExpectedPause = false;
+        if (current?.source === 'youtube' && event.data === window.YT.PlayerState.PLAYING && !state.playing && !youtubeStartPending && isHost()) {
+          startYouTubeRoom(false);
+        }
+        if (current?.source === 'youtube' && event.data === window.YT.PlayerState.PAUSED && state.playing && !expectedPause && !youtubePausePending && isHost()) {
+          youtubePausePending = true;
+          post(roomPath('command'), { action: 'pause' }).catch(error => { youtubePausePending = false; syncAudio(); notify(error.message); });
+        }
+        if (state?.current) syncAudio();
+      },
       onAutoplayBlocked: () => { youtubeBlocked = true; byId('enable-audio').hidden = false; },
       onError: () => { youtubeError = true; youtubeMessage('This video cannot be played here. Try another YouTube link.'); if (state) render(); }
     }
@@ -347,6 +363,12 @@ function cueYouTube() {
   if (!youtubeReady || current?.source !== 'youtube' || youtubeTrack === current.id) return;
   youtubeTrack = current.id;
   youtubePlayer.cueVideoById(current.videoId);
+}
+
+function pauseYouTubePlayer() {
+  if (!youtubeReady || youtubePlayer.getPlayerState() !== window.YT.PlayerState.PLAYING) return;
+  youtubeExpectedPause = true;
+  youtubePlayer.pauseVideo();
 }
 
 function syncYouTube(current) {
@@ -362,9 +384,9 @@ function syncYouTube(current) {
   }
   const playerState = youtubePlayer.getPlayerState();
   const target = expectedPosition();
-  if (duration > 0 && Math.abs(youtubePlayer.getCurrentTime() - target) > 2) youtubePlayer.seekTo(Math.min(target, duration), true);
-  if (state.playing && !youtubeBlocked && [window.YT.PlayerState.CUED, window.YT.PlayerState.PAUSED, window.YT.PlayerState.UNSTARTED].includes(playerState)) youtubePlayer.playVideo();
-  if (!state.playing && !youtubeStartPending && playerState === window.YT.PlayerState.PLAYING) youtubePlayer.pauseVideo();
+  if (duration > 0 && (state.playing || playerState === window.YT.PlayerState.PAUSED) && Math.abs(youtubePlayer.getCurrentTime() - target) > 2) youtubePlayer.seekTo(Math.min(target, duration), true);
+  if (state.playing && !youtubeBlocked && !youtubePausePending && [window.YT.PlayerState.CUED, window.YT.PlayerState.PAUSED, window.YT.PlayerState.UNSTARTED].includes(playerState)) youtubePlayer.playVideo();
+  if (!state.playing && !youtubeStartPending && playerState === window.YT.PlayerState.PLAYING) pauseYouTubePlayer();
   if (state.playing && playerState === window.YT.PlayerState.PLAYING) { youtubeBlocked = false; byId('enable-audio').hidden = true; }
 }
 
@@ -384,14 +406,17 @@ async function command(action, extra = {}) {
   try { await post(roomPath('command'), { action, ...extra }); } catch (error) { notify(error.message); }
 }
 
+function startYouTubeRoom(startPlayer) {
+  youtubeBlocked = false;
+  youtubeStartPending = true;
+  if (startPlayer) youtubePlayer.playVideo();
+  post(roomPath('command'), { action: 'play' }).catch(error => { youtubeStartPending = false; syncAudio(); notify(error.message); });
+}
+
 byId('play').addEventListener('click', async () => {
   const current = state.tracks.find(track => track.id === state.current);
   if (!state.playing && current?.source === 'youtube' && youtubeReady) {
-    youtubeBlocked = false;
-    youtubeStartPending = true;
-    youtubePlayer.playVideo();
-    try { await post(roomPath('command'), { action: 'play' }); }
-    catch (error) { youtubeStartPending = false; syncAudio(); notify(error.message); }
+    startYouTubeRoom(true);
     return;
   }
   else if (!state.playing && current?.source !== 'youtube') { try { await audio.play(); audioUnlocked = true; } catch {} }

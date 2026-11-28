@@ -216,6 +216,7 @@ const server = http.createServer(async (req, res) => {
           }
         } else {
           if (!['admin', 'dj'].includes(member.role)) return send(res, 403, { error: 'Only the host or a DJ can control playback' });
+          if (['play', 'pause'].includes(input.action) && member.role !== 'admin') return send(res, 403, { error: 'Only the host can play or pause' });
           if (input.action === 'metadata') {
             const track = room.tracks.find(item => item.id === input.trackId && item.id === room.current && item.source === 'youtube');
             const duration = Number(input.duration);
