@@ -131,6 +131,18 @@ async function startSession(credentials) {
     if (events) events.close();
     events = new EventSource(`${roomPath('events')}?token=${encodeURIComponent(session.token)}`);
     events.onmessage = event => updateState(JSON.parse(event.data));
+    events.addEventListener('expired', () => {
+      events.close();
+      sessionStorage.removeItem('side-a-session');
+      audio.pause();
+      if (youtubeReady) youtubePlayer.pauseVideo();
+      session = null;
+      state = null;
+      updateMediaSession();
+      byId('room').hidden = true;
+      byId('welcome').hidden = false;
+      notify('Your room session expired');
+    });
     events.onopen = () => { byId('connection-status').innerHTML = '<span class="status-dot"></span> Connected'; };
     events.onerror = async () => {
       byId('connection-status').textContent = 'Reconnecting...';
